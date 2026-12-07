@@ -8,6 +8,7 @@ const state = {
   lastAlertId: 0,
   currentResults: null,
   resultsTab: "Open",
+  resultsRenderLimit: 500,
   historyCache: [],
   settings: null,
   authEnabled: false,
@@ -597,9 +598,15 @@ async function pollActiveScan() {
       state.currentResults = full;
       document.getElementById("open-full-results-btn").classList.remove("hidden");
       renderResults(full);
+      loadHistory();
+      loadDashboard();
       playAlertChime();
       notifyDesktop("NetGuard Scan Complete", `${snap.target_ip}: ${snap.open_count} open port(s) found.`);
-      showToast(`Scan ${snap.status}: ${snap.open_count} open port(s) found.`, "success");
+      if (!full.db_scan_id) {
+        showToast(`Scan finished (${snap.open_count} open), but saving to History failed. Check Settings & Logs.`, "error");
+      } else {
+        showToast(`Scan ${snap.status}: ${snap.open_count} open port(s) found.`, "success");
+      }
     }
   } catch (err) {
     clearInterval(state.pollTimer);
@@ -744,6 +751,7 @@ function renderResults(scan) {
     .join("");
 
   state.resultsTab = scan.open_count > 0 ? "Open" : "All";
+  state.resultsRenderLimit = 500;
   document.querySelectorAll("#results-tabs .tab-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.tab === state.resultsTab);
   });
@@ -833,7 +841,7 @@ function renderPortRows() {
 
   const tbody = document.getElementById("results-ports-tbody");
   const note = document.getElementById("results-truncation-note");
-  const MAX_RENDER = 500;
+  const limit = Number(state.resultsRenderLimit || 500);
 
   if (filtered.length === 0) {
     tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">No ${state.resultsTab.toLowerCase()} ports match the current filter.</td></tr>`;
@@ -841,7 +849,7 @@ function renderPortRows() {
     return;
   }
 
-  const slice = filtered.slice(0, MAX_RENDER);
+  const slice = filtered.slice(0, limit);
   tbody.innerHTML = slice
     .map(
       (p) => `
@@ -856,9 +864,16 @@ function renderPortRows() {
     )
     .join("");
 
-  if (filtered.length > MAX_RENDER) {
-    note.textContent = `Showing first ${MAX_RENDER} of ${filtered.length} matching rows. Use search or export CSV/JSON for the complete list.`;
+  if (filtered.length > limit) {
+    note.innerHTML = `Showing first ${limit} of ${filtered.length} matching rows. <button type="button" id="results-show-all-btn" class="btn btn-sm btn-secondary" style="margin-left:8px;">Show All (${filtered.length})</button>`;
     note.classList.remove("hidden");
+    const showAllBtn = document.getElementById("results-show-all-btn");
+    if (showAllBtn) {
+      showAllBtn.addEventListener("click", () => {
+        state.resultsRenderLimit = filtered.length;
+        renderPortRows();
+      });
+    }
   } else {
     note.classList.add("hidden");
   }
@@ -1786,10 +1801,14 @@ function initEvents() {
       document.querySelectorAll("#results-tabs .tab-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       state.resultsTab = btn.dataset.tab;
+      state.resultsRenderLimit = 500;
       renderPortRows();
     });
   });
-  document.getElementById("results-search").addEventListener("input", renderPortRows);
+  document.getElementById("results-search").addEventListener("input", () => {
+    state.resultsRenderLimit = 500;
+    renderPortRows();
+  });
 
   document.getElementById("res-rescan-btn").addEventListener("click", () => {
     const s = state.currentResults;

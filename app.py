@@ -1064,30 +1064,43 @@ def create_app(
         )
 
         def handle_complete(snap: Dict[str, object]):
+            last_exc: Exception | None = None
+            for attempt in range(2):
+                try:
+                    db_id = db.save_scan(snap, user_id=owner_uid)
+                    db.add_log(
+                        "INFO",
+                        "SCAN_FINISHED",
+                        f"Scan #{db_id} ({snap['target_ip']}) {snap['status']} in {snap['duration_sec']}s "
+                        f"[Open={snap['open_count']}, Closed={snap['closed_count']}, Filtered={snap['filtered_count']}]",
+                        user_id=owner_uid,
+                    )
+                    db.record_visit(
+                        event="SCAN_COMPLETED",
+                        visitor_ip=visitor_ip,
+                        user_email=actor_email,
+                        user_agent=user_agent,
+                        details=f"Target {snap['target_ip']} ({port_spec}) · {snap['open_count']} open ({snap['status']})",
+                    )
+                    logger.info(
+                        "Completed scan %s -> db #%s target=%s status=%s open=%s",
+                        snap["scan_id"], db_id, snap["target_ip"], snap["status"], snap["open_count"],
+                    )
+                    return db_id
+                except Exception as exc:
+                    last_exc = exc
+                    logger.warning("Attempt %d persisting scan %s failed: %s", attempt + 1, snap["scan_id"], exc)
+            logger.exception("Failed persisting scan %s: %s", snap["scan_id"], last_exc)
             try:
-                db_id = db.save_scan(snap, user_id=owner_uid)
                 db.add_log(
-                    "INFO",
-                    "SCAN_FINISHED",
-                    f"Scan #{db_id} ({snap['target_ip']}) {snap['status']} in {snap['duration_sec']}s "
-                    f"[Open={snap['open_count']}, Closed={snap['closed_count']}, Filtered={snap['filtered_count']}]",
+                    "ERROR",
+                    "SCAN_SAVE_FAILED",
+                    f"Scan ({snap['target_ip']} / {port_spec}) finished but could not save to history: {last_exc}",
                     user_id=owner_uid,
                 )
-                db.record_visit(
-                    event="SCAN_COMPLETED",
-                    visitor_ip=visitor_ip,
-                    user_email=actor_email,
-                    user_agent=user_agent,
-                    details=f"Target {snap['target_ip']} ({port_spec}) · {snap['open_count']} open ({snap['status']})",
-                )
-                logger.info(
-                    "Completed scan %s -> db #%s target=%s status=%s open=%s",
-                    snap["scan_id"], db_id, snap["target_ip"], snap["status"], snap["open_count"],
-                )
-                return db_id
-            except Exception as exc:
-                logger.exception("Failed persisting scan %s: %s", snap["scan_id"], exc)
-                return None
+            except Exception:
+                pass
+            return None
 
         job = ScanJob(
             target_info=target_info,

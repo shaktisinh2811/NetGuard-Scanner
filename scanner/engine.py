@@ -154,7 +154,7 @@ def _probe_open_banner(sock: socket.socket, target_ip: str, port: int, server_na
         sock.settimeout(0.15)
         raw = sock.recv(128)
         if raw:
-            return raw.decode("utf-8", errors="replace").strip().replace("\r", " ").replace("\n", " ")[:100]
+            return raw.decode("utf-8", errors="replace").replace("\x00", "").strip().replace("\r", " ").replace("\n", " ")[:100]
     except OSError:
         pass
 

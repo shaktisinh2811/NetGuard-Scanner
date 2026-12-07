@@ -62,7 +62,7 @@ def translate_sql_to_postgres(sql: str, *, allow_returning: bool = True) -> Tupl
     appended_returning = False
     if allow_returning:
         match = _INSERT_TABLE_RE.match(translated)
-        if match and match.group(1).lower() != "settings":
+        if match and match.group(1).lower() not in ("settings", "scan_ports"):
             if "RETURNING" not in upper and "ON CONFLICT" not in upper:
                 translated = translated.rstrip().rstrip(";") + " RETURNING id"
                 appended_returning = True
@@ -1952,25 +1952,27 @@ class Database:
 
             ports = scan_data.get("ports", [])
             if ports:
-                conn.executemany(
-                    """
-                    INSERT INTO scan_ports (
-                        scan_id, port, protocol, status, service, response_time_ms, info
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    [
-                        (
-                            db_id,
-                            int(p["port"]),
-                            str(p["protocol"]),
-                            str(p["status"]),
-                            str(p["service"]),
-                            float(p["response_time_ms"]),
-                            str(p["info"]),
-                        )
-                        for p in ports
-                    ],
-                )
+                chunk_size = 1000 if (self.backend == "postgres" and hasattr(conn._raw, "pgconn")) else 120
+                row_tuples = [
+                    (
+                        db_id,
+                        int(p["port"]),
+                        str(p["protocol"]).replace("\x00", ""),
+                        str(p["status"]).replace("\x00", ""),
+                        str(p["service"]).replace("\x00", ""),
+                        float(p["response_time_ms"]),
+                        str(p["info"]).replace("\x00", ""),
+                    )
+                    for p in ports
+                ]
+                for idx in range(0, len(row_tuples), chunk_size):
+                    chunk = row_tuples[idx : idx + chunk_size]
+                    placeholders = ", ".join("(?, ?, ?, ?, ?, ?, ?)" for _ in chunk)
+                    flat_params = [val for row in chunk for val in row]
+                    conn.execute(
+                        f"INSERT INTO scan_ports (scan_id, port, protocol, status, service, response_time_ms, info) VALUES {placeholders}",
+                        flat_params,
+                    )
             return db_id
 
     def list_scans(self, limit: int = 100, user_id: Optional[int] = None) -> List[Dict[str, object]]:
