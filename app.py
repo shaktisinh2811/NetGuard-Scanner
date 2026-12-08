@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import socket
+import threading
 import urllib.error
 import urllib.request
 from datetime import timedelta
@@ -81,6 +82,7 @@ def create_app(
     start_scheduler: bool = True,
     seed_default_admin: bool | None = None,
     database_url: str | None = None,
+    defer_init: bool = False,
 ) -> Flask:
     """Application factory for the Network Port Scanner web app."""
     app = Flask(__name__)
@@ -91,19 +93,22 @@ def create_app(
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
     app.permanent_session_lifetime = timedelta(days=14)
     logger = _configure_logging()
-    db = Database(db_path=db_path, database_url=database_url)
-    app.config["NETGUARD_DB_BACKEND"] = db.backend
-    logger.info("NetGuard initialized with %s backend", db.backend.upper())
     should_seed_default = (db_path is None) if seed_default_admin is None else bool(seed_default_admin)
     env_admin_user = os.environ.get("NETGUARD_ADMIN_USER", "").strip()
     env_admin_pass = os.environ.get("NETGUARD_ADMIN_PASS", "")
-    if env_admin_user and env_admin_pass and not db.has_super_admin():
-        try:
-            db.setup_super_admin(env_admin_user, env_admin_pass, allow_overwrite=False)
-        except (ValueError, PermissionError) as exc:
-            logger.warning("Skipped NETGUARD_ADMIN_* env setup: %s", exc)
-    elif should_seed_default and not db.has_super_admin():
-        db.seed_super_admin_hash(DEFAULT_OWNER_ADMIN_USER, DEFAULT_OWNER_ADMIN_HASH)
+
+    def _on_db_ready(database_inst: Database) -> None:
+        if env_admin_user and env_admin_pass and not database_inst.has_super_admin():
+            try:
+                database_inst.setup_super_admin(env_admin_user, env_admin_pass, allow_overwrite=False)
+            except (ValueError, PermissionError) as exc:
+                logger.warning("Skipped NETGUARD_ADMIN_* env setup: %s", exc)
+        elif should_seed_default and not database_inst.has_super_admin():
+            database_inst.seed_super_admin_hash(DEFAULT_OWNER_ADMIN_USER, DEFAULT_OWNER_ADMIN_HASH)
+
+    db = Database(db_path=db_path, database_url=database_url, defer_init=defer_init, on_ready=_on_db_ready)
+    app.config["NETGUARD_DB_BACKEND"] = db.backend
+    logger.info("NetGuard initialized with %s backend", db.backend.upper())
     scan_manager = ScanManager()
     scheduler = ScanScheduler(db, scan_manager, logger)
     if start_scheduler:
@@ -111,7 +116,7 @@ def create_app(
 
     @app.before_request
     def enforce_auth():
-        if request.path.startswith("/static/") or request.path == "/favicon.ico":
+        if request.path.startswith("/static/") or request.path in ("/favicon.ico", "/healthz"):
             return None
 
         vip = _visitor_ip()
@@ -234,18 +239,41 @@ def create_app(
             details=details,
         )
 
+    def _log_visit_bg(event: str, details: str = "") -> None:
+        vip = _visitor_ip()
+        actor = _current_actor()
+        ua = request.headers.get("User-Agent", "")
+
+        def _worker() -> None:
+            try:
+                db.record_visit(event=event, visitor_ip=vip, user_email=actor, user_agent=ua, details=details)
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    @app.route("/healthz")
+    def healthz():
+        return jsonify({"ok": True, "backend": db.backend})
+
     @app.route("/favicon.ico")
     def favicon():
         return app.send_static_file("favicon.ico")
 
     @app.route("/")
     def index():
-        _log_visit("PAGE_VISIT", details="Opened NetGuard web interface")
+        if defer_init or not db._schema_ready:
+            _log_visit_bg("PAGE_VISIT", details="Opened NetGuard web interface")
+        else:
+            _log_visit("PAGE_VISIT", details="Opened NetGuard web interface")
         return render_template("index.html", open_admin_portal=False, admin_already_authed=False)
 
     @app.route("/admin")
     def admin_portal():
-        _log_visit("PAGE_VISIT", details="Opened Super Admin portal")
+        if defer_init or not db._schema_ready:
+            _log_visit_bg("PAGE_VISIT", details="Opened Super Admin portal")
+        else:
+            _log_visit("PAGE_VISIT", details="Opened Super Admin portal")
         return render_template(
             "index.html",
             open_admin_portal=True,
@@ -1483,10 +1511,20 @@ def create_app(
     return app
 
 
-def _is_netguard_running(target_host: str, port: int) -> bool:
+def _is_netguard_running(target_host: str, port: int, fast: bool = False) -> bool:
     """Return True only if an active NetGuard HTTP server responds on target_host:port."""
     try:
-        with urllib.request.urlopen(f"http://{target_host}:{port}/api/auth/status", timeout=1.5) as resp:
+        with urllib.request.urlopen(f"http://{target_host}:{port}/healthz", timeout=0.45) as resp:
+            if resp.status == 200:
+                payload = json.loads(resp.read().decode("utf-8", errors="ignore") or "{}")
+                if isinstance(payload, dict) and payload.get("ok"):
+                    return True
+    except Exception:
+        pass
+    if fast:
+        return False
+    try:
+        with urllib.request.urlopen(f"http://{target_host}:{port}/api/auth/status", timeout=1.0) as resp:
             if resp.status != 200:
                 return False
             payload = json.loads(resp.read().decode("utf-8", errors="ignore") or "{}")
@@ -1566,9 +1604,9 @@ if __name__ == "__main__":
             port = alt_port
 
     target_url = f"http://{target_host}:{port}{open_path}"
-    print(f"Initializing NetGuard on http://{target_host}:{port} ...", flush=True)
+    print(f"Starting NetGuard on {target_url} ...", flush=True)
     try:
-        application = create_app()
+        application = create_app(defer_init=True)
     except Exception as exc:
         logger = _configure_logging()
         logger.exception("Failed to initialize NetGuard: %s", exc)
@@ -1579,14 +1617,14 @@ if __name__ == "__main__":
     if open_browser:
 
         def _open_when_ready() -> None:
-            for _ in range(240):
-                if _is_netguard_running(target_host, port):
+            for _ in range(400):
+                if _is_netguard_running(target_host, port, fast=True):
                     if _open_browser_url(target_url):
                         print(f"Browser opened: {target_url}", flush=True)
                     else:
                         print(f"Open manually in browser: {target_url}", flush=True)
                     return
-                _time.sleep(0.25)
+                _time.sleep(0.05)
 
         threading.Thread(target=_open_when_ready, daemon=True).start()
 

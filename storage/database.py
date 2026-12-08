@@ -10,6 +10,7 @@ import re
 import secrets
 import sqlite3
 import string
+import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -176,7 +177,13 @@ class AccountLockedError(ValueError):
 class Database:
     """Thread-safe SQLite / PostgreSQL repository for scanner persistence."""
 
-    def __init__(self, db_path: Optional[Path] = None, database_url: Optional[str] = None) -> None:
+    def __init__(
+        self,
+        db_path: Optional[Path] = None,
+        database_url: Optional[str] = None,
+        defer_init: bool = False,
+        on_ready=None,
+    ) -> None:
         resolved_url = ""
         if database_url is not None:
             resolved_url = normalize_database_url(database_url)
@@ -199,7 +206,39 @@ class Database:
             self.db_path = Path(db_path) if db_path is not None else DB_PATH
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
             self._pg_pool = None
-        self.init_schema()
+
+        self._init_lock = threading.Lock()
+        self._init_local = threading.local()
+        self._schema_ready = False
+        self._on_ready = on_ready
+        self._init_error: Optional[Exception] = None
+        if defer_init and self.backend == "postgres":
+            threading.Thread(target=self._safe_bg_init, name="netguard-db-init", daemon=True).start()
+        else:
+            self.ensure_ready()
+
+    def _safe_bg_init(self) -> None:
+        try:
+            self.ensure_ready()
+        except Exception as exc:
+            self._init_error = exc
+
+    def ensure_ready(self) -> None:
+        """Initialize schema and seed callback once; thread-safe when deferred."""
+        if self._schema_ready:
+            return
+        with self._init_lock:
+            if self._schema_ready:
+                return
+            self._init_local.active = True
+            try:
+                self.init_schema()
+                if self._on_ready is not None:
+                    self._on_ready(self)
+                self._schema_ready = True
+                self._init_error = None
+            finally:
+                self._init_local.active = False
 
     def _acquire_pg_conn(self) -> _PgConnection:
         while self._pg_pool is not None:
@@ -259,6 +298,8 @@ class Database:
 
     @contextmanager
     def _session(self) -> Iterator[object]:
+        if not getattr(self._init_local, "active", False):
+            self.ensure_ready()
         if self.backend == "postgres":
             conn = self._acquire_pg_conn()
             keep = True
@@ -288,13 +329,15 @@ class Database:
             if self.backend == "postgres":
                 if hasattr(conn._raw, "pgconn"):
                     chk = conn.execute(
-                        "SELECT COUNT(*) AS mig_ok FROM information_schema.columns "
-                        "WHERE table_schema = current_schema() AND ("
-                        "(table_name = 'guest_requests' AND column_name = 'request_token') OR "
-                        "(table_name = 'users' AND column_name = 'daily_scan_limit') OR "
-                        "(table_name = 'users' AND column_name = 'mobile_no') OR "
-                        "(table_name = 'users' AND column_name = 'last_ip') OR "
-                        "(table_name = 'settings' AND column_name = 'key'))"
+                        "SELECT COUNT(*) AS mig_ok FROM pg_attribute a "
+                        "JOIN pg_class c ON a.attrelid = c.oid "
+                        "JOIN pg_namespace n ON c.relnamespace = n.oid "
+                        "WHERE n.nspname = current_schema() AND NOT a.attisdropped AND ("
+                        "(c.relname = 'guest_requests' AND a.attname = 'request_token') OR "
+                        "(c.relname = 'users' AND a.attname = 'daily_scan_limit') OR "
+                        "(c.relname = 'users' AND a.attname = 'mobile_no') OR "
+                        "(c.relname = 'users' AND a.attname = 'last_ip') OR "
+                        "(c.relname = 'settings' AND a.attname = 'key'))"
                     ).fetchone()
                     if chk and int(chk["mig_ok"] or 0) == 5:
                         return
