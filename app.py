@@ -111,7 +111,7 @@ def create_app(
 
     @app.before_request
     def enforce_auth():
-        if request.path.startswith("/static/"):
+        if request.path.startswith("/static/") or request.path == "/favicon.ico":
             return None
 
         vip = _visitor_ip()
@@ -233,6 +233,10 @@ def create_app(
             user_agent=request.headers.get("User-Agent", ""),
             details=details,
         )
+
+    @app.route("/favicon.ico")
+    def favicon():
+        return app.send_static_file("favicon.ico")
 
     @app.route("/")
     def index():

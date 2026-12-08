@@ -4,19 +4,16 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NetGuard Scanner — Network Port & Security Monitor</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css', v='25') }}" />
+  <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='img/favicon-32x32.png', v='26') }}" />
+  <link rel="shortcut icon" href="{{ url_for('static', filename='favicon.ico', v='26') }}" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css', v='26') }}" />
 </head>
 <body data-admin-portal="{{ '1' if open_admin_portal else '0' }}">
   <!-- Launch / Start Screen -->
   <section id="welcome-screen" class="welcome-screen{{ ' hidden' if open_admin_portal else '' }}" aria-label="Welcome Screen">
     <div class="welcome-card">
       <div class="welcome-logo" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="12" cy="12" r="9"></circle>
-          <circle cx="12" cy="12" r="4"></circle>
-          <line x1="12" y1="3" x2="12" y2="12"></line>
-          <line x1="12" y1="12" x2="18.36" y2="18.36"></line>
-        </svg>
+        <img src="{{ url_for('static', filename='img/netguard-logo.png', v='26') }}" alt="NetGuard Logo" class="brand-logo-img" />
       </div>
       <span class="badge badge-cyan">Network Security &amp; Port Monitor</span>
       <h1 class="welcome-title">NetGuard Port Scanner</h1>
@@ -42,12 +39,7 @@
   <section id="auth-screen" class="welcome-screen hidden" aria-label="Account Authentication">
     <div class="welcome-card auth-card">
       <div class="welcome-logo" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="12" cy="12" r="9"></circle>
-          <circle cx="12" cy="12" r="4"></circle>
-          <line x1="12" y1="3" x2="12" y2="12"></line>
-          <line x1="12" y1="12" x2="18.36" y2="18.36"></line>
-        </svg>
+        <img src="{{ url_for('static', filename='img/netguard-logo.png', v='26') }}" alt="NetGuard Logo" class="brand-logo-img" />
       </div>
       <span id="auth-badge" class="badge badge-cyan">Account Sign In</span>
       <h2 id="auth-title" class="welcome-title">Sign In to NetGuard</h2>
@@ -241,6 +233,9 @@
   <!-- Super Admin Login / One-Time Setup Screen -->
   <section id="admin-auth-screen" class="welcome-screen{{ '' if (open_admin_portal and not admin_already_authed) else ' hidden' }}" aria-label="Super Admin Access">
     <div class="welcome-card auth-card">
+      <div class="welcome-logo" aria-hidden="true">
+        <img src="{{ url_for('static', filename='img/netguard-logo.png', v='26') }}" alt="NetGuard Logo" class="brand-logo-img" />
+      </div>
       <span id="admin-auth-badge" class="badge badge-amber">Owner Only</span>
       <h2 id="admin-auth-title" class="welcome-title">Super Admin Login</h2>
       <p id="admin-auth-subtitle" class="welcome-subtitle">
@@ -297,6 +292,9 @@
   <!-- Passcode Unlock Screen (when enabled in Settings) -->
   <section id="lock-screen" class="welcome-screen hidden" aria-label="Passcode Lock">
     <div class="welcome-card">
+      <div class="welcome-logo" aria-hidden="true">
+        <img src="{{ url_for('static', filename='img/netguard-logo.png', v='26') }}" alt="NetGuard Logo" class="brand-logo-img" />
+      </div>
       <span class="badge badge-amber">Passcode Protected</span>
       <h2 class="welcome-title">Unlock NetGuard</h2>
       <p class="welcome-subtitle">Enter your configured passcode to access the scanner and saved history.</p>
@@ -314,12 +312,7 @@
     <aside class="sidebar">
       <div class="brand">
         <div class="brand-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="9"></circle>
-            <circle cx="12" cy="12" r="4"></circle>
-            <line x1="12" y1="3" x2="12" y2="12"></line>
-            <line x1="12" y1="12" x2="18.36" y2="18.36"></line>
-          </svg>
+          <img src="{{ url_for('static', filename='img/netguard-logo.png', v='26') }}" alt="NetGuard Logo" class="brand-logo-img" />
         </div>
         <div>
           <div class="brand-title">NetGuard</div>
@@ -1540,6 +1533,6 @@
     </div>
   </div>
 
-  <script src="{{ url_for('static', filename='js/app.js', v='25') }}"></script>
+  <script src="{{ url_for('static', filename='js/app.js', v='26') }}"></script>
 </body>
 </html>
